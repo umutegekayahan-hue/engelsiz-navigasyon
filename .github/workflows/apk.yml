@@ -14,8 +14,8 @@ on:
   workflow_dispatch:
 
 env:
-  ANDROID_API: "33"
-  BUILD_TOOLS: "33.0.2"
+  ANDROID_API: "36"
+  BUILD_TOOLS: "36.0.0"
   # buildozer'ın baktığı yol (imaj içindeki kullanıcı: user)
   SDK_DIR: /home/runner/.buildozer/android/platform/android-sdk
   # eski sdkmanager'ın (tools/bin) çalışması için gereken Java 8
@@ -64,7 +64,7 @@ jobs:
           path: |
             ~/.buildozer
             .buildozer
-          key: buildozer-${{ hashFiles('buildozer.spec') }}-v3
+          key: buildozer-${{ hashFiles('buildozer.spec') }}-v4
           restore-keys: |
             buildozer-
 

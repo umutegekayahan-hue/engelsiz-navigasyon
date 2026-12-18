@@ -20,17 +20,20 @@ fullscreen = 0
 android.permissions = CAMERA
 
 # Google Play hedef API seviyesi (yeni uygulamalar için güncel gereklilik)
-android.api = 33
+android.api = 36
 android.minapi = 24
-android.ndk = 28c
+android.ndk = 29
 android.archs = arm64-v8a, armeabi-v7a
 
 android.accept_sdk_license = True
 # Build-tools surumunu acikca belirt: buildozer aksi halde listedeki en yuksek
 # RC surumu (orn. 38.0.0rc2) secip indiremiyor -> "Aidl not found".
-android.build_tools_version = 33.0.2
+android.build_tools_version = 36.0.0
 android.entrypoint = org.kivy.android.PythonActivity
 p4a.bootstrap = sdl2
+# p4a'nin "master" dali pip 26.3 ile bozuk (capture_logging ImportError).
+# Duzeltme develop dalinda; bu yuzden develop kullaniyoruz.
+p4a.branch = develop
 
 # Uygulamanın simgesi (varsa)
 # icon.filename = %(source.dir)s/icon.png
