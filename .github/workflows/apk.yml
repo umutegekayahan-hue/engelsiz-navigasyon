@@ -42,10 +42,10 @@ jobs:
       - name: Android SDK'yı buildozer'ın beklediği yola kur
         run: |
           set -e
-          mkdir -p "$SDK_DIR/tools"
+          mkdir -p "$SDK_DIR"
           curl -sSL -o cmdline.zip https://dl.google.com/android/repository/commandlinetools-linux-6514223_latest.zip
-          unzip -q cmdline.zip -d "$SDK_DIR/tools"
-          # bu zip doğrudan tools/ altına açılır (tools/bin/sdkmanager)
+          # zip "tools/..." yapısında; doğrudan SDK köküne açılır
+          unzip -q -o cmdline.zip -d "$SDK_DIR"
           ls "$SDK_DIR/tools/bin/sdkmanager"
           export JAVA_HOME="$JAVA8_DIR"
           export PATH="$JAVA8_DIR/bin:$PATH"
