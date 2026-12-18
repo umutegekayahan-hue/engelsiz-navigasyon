@@ -19,7 +19,7 @@ env:
   # buildozer'ın baktığı yol (imaj içindeki kullanıcı: user)
   SDK_DIR: /home/runner/.buildozer/android/platform/android-sdk
   # eski sdkmanager'ın (tools/bin) çalışması için gereken Java 8
-  JAVA8_DIR: /home/runner/java8
+  JAVA8_DIR: /usr/lib/jvm/java-8-openjdk-amd64
 
 jobs:
   build:
@@ -31,13 +31,10 @@ jobs:
       - name: Java 8 kur (buildozer'ın sdkmanager'ı için)
         run: |
           set -e
-          mkdir -p "$JAVA8_DIR"
-          URL=$(curl -s https://api.adoptium.net/v3/assets/latest/8/hotspot?architecture=x64\&image_type=jdk\&os=linux\&vendor=eclipse | \
-                python3 -c "import json,sys; d=json.load(sys.stdin); print(d[0]['binary']['package']['link'])")
-          echo "Java 8: $URL"
-          curl -sSL -o java8.tar.gz "$URL"
-          tar xzf java8.tar.gz -C "$JAVA8_DIR" --strip-components=1
-          "$JAVA8_DIR/bin/java" -version
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openjdk-8-jdk-headless || \
+            sudo apt-get install -y -qq openjdk-8-jdk
+          ls /usr/lib/jvm/
 
       - name: Android SDK'yı buildozer'ın beklediği yola kur
         run: |
