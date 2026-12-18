@@ -20,12 +20,15 @@ fullscreen = 0
 android.permissions = CAMERA
 
 # Google Play hedef API seviyesi (yeni uygulamalar için güncel gereklilik)
-android.api = 35
+android.api = 33
 android.minapi = 24
-android.ndk = 25b
+android.ndk = 28c
 android.archs = arm64-v8a, armeabi-v7a
 
 android.accept_sdk_license = True
+# SDK guncellemesini atla: buildozer en yeni build-tools RC surumunu
+# (orn. 38.0.0rc2) indirmeye calisiyor ve o paket Google deposunda yok.
+android.skip_update = True
 android.entrypoint = org.kivy.android.PythonActivity
 p4a.bootstrap = sdl2
 
