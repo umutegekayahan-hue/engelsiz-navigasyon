@@ -1,6 +1,10 @@
 name: APK derle
 
 # Kodu her push ettiğinde GitHub'ın Linux sunucusunda APK derler.
+# Not: Hazır "buildozer-action" eylemleri artık çalışmıyor (içindeki
+# ppa:openjdk-r/ppa deposu kaldırıldı). Bu yüzden derlemeyi doğrudan
+# Kivy'nin resmî buildozer imajıyla yapıyoruz.
+
 on:
   push:
     branches: [main]
@@ -13,15 +17,41 @@ jobs:
       - name: Kodu al
         uses: actions/checkout@v4
 
-      - name: Buildozer ile APK derle
-        uses: ArtemSBulgakov/buildozer-action@v1
-        id: buildozer
+      - name: Önbelleği hazırla
+        uses: actions/cache@v4
         with:
-          command: buildozer android debug
-          buildozer_version: stable
+          path: |
+            ~/.buildozer
+            .buildozer
+          key: buildozer-${{ hashFiles('buildozer.spec') }}
+          restore-keys: |
+            buildozer-
+
+      - name: Buildozer imajını çek
+        run: docker pull kivy/buildozer:latest
+
+      - name: APK derle
+        run: |
+          docker run --rm \
+            --volume "$PWD":/home/user/hostcwd \
+            --volume "$HOME/.buildozer":/home/user/.buildozer \
+            kivy/buildozer:latest \
+            android debug
+
+      - name: Derlenen APK'yı bul
+        id: apk
+        run: |
+          DOSYA=$(find bin -name "*.apk" | head -1)
+          echo "APK bulundu: $DOSYA"
+          if [ -z "$DOSYA" ]; then
+            echo "APK üretilemedi!"
+            exit 1
+          fi
+          echo "yol=$DOSYA" >> "$GITHUB_OUTPUT"
+          echo "ad=$(basename "$DOSYA")" >> "$GITHUB_OUTPUT"
 
       - name: APK'yı yükle (indirilebilir dosya)
         uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: ${{ steps.buildozer.outputs.filename }}
+          path: ${{ steps.apk.outputs.yol }}
