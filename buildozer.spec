@@ -26,9 +26,9 @@ android.ndk = 28c
 android.archs = arm64-v8a, armeabi-v7a
 
 android.accept_sdk_license = True
-# SDK guncellemesini atla: buildozer en yeni build-tools RC surumunu
-# (orn. 38.0.0rc2) indirmeye calisiyor ve o paket Google deposunda yok.
-android.skip_update = True
+# Build-tools surumunu acikca belirt: buildozer aksi halde listedeki en yuksek
+# RC surumu (orn. 38.0.0rc2) secip indiremiyor -> "Aidl not found".
+android.build_tools_version = 33.0.2
 android.entrypoint = org.kivy.android.PythonActivity
 p4a.bootstrap = sdl2
 

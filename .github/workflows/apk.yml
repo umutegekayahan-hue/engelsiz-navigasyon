@@ -1,14 +1,22 @@
 name: APK derle
 
 # Kodu her push ettiğinde GitHub'ın Linux sunucusunda APK derler.
+#
 # Not: Hazır "buildozer-action" eylemleri artık çalışmıyor (içindeki
-# ppa:openjdk-r/ppa deposu kaldırıldı). Bu yüzden derlemeyi doğrudan
-# Kivy'nin resmî buildozer imajıyla yapıyoruz.
+# ppa:openjdk-r/ppa deposu kaldırıldı) ve Kivy'nin resmî buildozer imajı
+# boş bir Android SDK ile geliyor; buildozer en yeni build-tools RC
+# sürümünü (38.0.0rc2) seçip indiremeyince "Aidl not found" hatası veriyor.
+# Bu yüzden SDK'yı burada kendimiz, bilinen çalışan sürümlerle kuruyoruz.
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+
+env:
+  ANDROID_API: "33"
+  BUILD_TOOLS: "33.0.2"
+  ANDROID_HOME: /home/runner/android-sdk
 
 jobs:
   build:
@@ -17,13 +25,38 @@ jobs:
       - name: Kodu al
         uses: actions/checkout@v4
 
+      - name: Java 17 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Android SDK'yı kur (build-tools dahil)
+        run: |
+          set -e
+          sudo mkdir -p "$ANDROID_HOME"
+          sudo chown -R "$USER" "$ANDROID_HOME"
+          curl -sSL -o cmdline.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q cmdline.zip -d "$ANDROID_HOME/cmdline-tools-tmp"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools-tmp/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          rmdir "$ANDROID_HOME/cmdline-tools-tmp"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            "platform-tools" \
+            "platforms;android-$ANDROID_API" \
+            "build-tools;$BUILD_TOOLS"
+          echo "SDK hazır:"
+          ls "$ANDROID_HOME/build-tools/$BUILD_TOOLS/aidl"
+
       - name: Önbelleği hazırla
         uses: actions/cache@v4
         with:
           path: |
             ~/.buildozer
             .buildozer
-          key: buildozer-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-${{ hashFiles('buildozer.spec') }}-v2
           restore-keys: |
             buildozer-
 
@@ -35,6 +68,10 @@ jobs:
           docker run --rm \
             --volume "$PWD":/home/user/hostcwd \
             --volume "$HOME/.buildozer":/home/user/.buildozer \
+            --volume "$ANDROID_HOME":/home/user/android-sdk \
+            --env ANDROIDSDK=/home/user/android-sdk \
+            --env ANDROIDAPI=$ANDROID_API \
+            --env ANDROIDMINAPI=24 \
             kivy/buildozer:latest \
             android debug
 
@@ -48,7 +85,6 @@ jobs:
             exit 1
           fi
           echo "yol=$DOSYA" >> "$GITHUB_OUTPUT"
-          echo "ad=$(basename "$DOSYA")" >> "$GITHUB_OUTPUT"
 
       - name: APK'yı yükle (indirilebilir dosya)
         uses: actions/upload-artifact@v4
