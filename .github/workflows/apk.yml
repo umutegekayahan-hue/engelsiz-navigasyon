@@ -2,11 +2,11 @@ name: APK derle
 
 # Kodu her push ettiğinde GitHub'ın Linux sunucusunda APK derler.
 #
-# Not: Hazır "buildozer-action" eylemleri artık çalışmıyor (içindeki
-# ppa:openjdk-r/ppa deposu kaldırıldı) ve Kivy'nin resmî buildozer imajı
-# boş bir Android SDK ile geliyor; buildozer en yeni build-tools RC
-# sürümünü (38.0.0rc2) seçip indiremeyince "Aidl not found" hatası veriyor.
-# Bu yüzden SDK'yı burada kendimiz, bilinen çalışan sürümlerle kuruyoruz.
+# Neden bu kadar açık: Kivy'nin resmî buildozer imajı boş bir Android SDK
+# ile geliyor. Buildozer, `sdkmanager --list` çıktısındaki en yüksek
+# build-tools sürümünü seçiyor; o da bir RC (38.0.0rc2) ve Google onu
+# indirilebilir yapmıyor -> build-tools hiç kurulmuyor -> "Aidl not found".
+# Bu yüzden SDK'yı buildozer'ın beklediği yola biz kuruyoruz.
 
 on:
   push:
@@ -16,7 +16,10 @@ on:
 env:
   ANDROID_API: "33"
   BUILD_TOOLS: "33.0.2"
-  ANDROID_HOME: /home/runner/android-sdk
+  # buildozer'ın baktığı yol (imaj içindeki kullanıcı: user)
+  SDK_DIR: /home/runner/.buildozer/android/platform/android-sdk
+  # eski sdkmanager'ın (tools/bin) çalışması için gereken Java 8
+  JAVA8_DIR: /home/runner/java8
 
 jobs:
   build:
@@ -25,30 +28,35 @@ jobs:
       - name: Kodu al
         uses: actions/checkout@v4
 
-      - name: Java 17 kur
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Android SDK'yı kur (build-tools dahil)
+      - name: Java 8 kur (buildozer'ın sdkmanager'ı için)
         run: |
           set -e
-          sudo mkdir -p "$ANDROID_HOME"
-          sudo chown -R "$USER" "$ANDROID_HOME"
-          curl -sSL -o cmdline.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
-          unzip -q cmdline.zip -d "$ANDROID_HOME/cmdline-tools-tmp"
-          mkdir -p "$ANDROID_HOME/cmdline-tools"
-          mv "$ANDROID_HOME/cmdline-tools-tmp/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
-          rmdir "$ANDROID_HOME/cmdline-tools-tmp"
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
-            --licenses > /dev/null
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+          mkdir -p "$JAVA8_DIR"
+          URL=$(curl -s https://api.adoptium.net/v3/assets/latest/8/hotspot?architecture=x64\&image_type=jdk\&os=linux\&vendor=eclipse | \
+                python3 -c "import json,sys; d=json.load(sys.stdin); print(d[0]['binary']['package']['link'])")
+          echo "Java 8: $URL"
+          curl -sSL -o java8.tar.gz "$URL"
+          tar xzf java8.tar.gz -C "$JAVA8_DIR" --strip-components=1
+          "$JAVA8_DIR/bin/java" -version
+
+      - name: Android SDK'yı buildozer'ın beklediği yola kur
+        run: |
+          set -e
+          mkdir -p "$SDK_DIR/tools"
+          curl -sSL -o cmdline.zip https://dl.google.com/android/repository/commandlinetools-linux-6514223_latest.zip
+          unzip -q cmdline.zip -d "$SDK_DIR/tools"
+          # bu zip doğrudan tools/ altına açılır (tools/bin/sdkmanager)
+          ls "$SDK_DIR/tools/bin/sdkmanager"
+          export JAVA_HOME="$JAVA8_DIR"
+          export PATH="$JAVA8_DIR/bin:$PATH"
+          yes | "$SDK_DIR/tools/bin/sdkmanager" --sdk_root="$SDK_DIR" --licenses > /dev/null || true
+          "$SDK_DIR/tools/bin/sdkmanager" --sdk_root="$SDK_DIR" \
             "platform-tools" \
             "platforms;android-$ANDROID_API" \
             "build-tools;$BUILD_TOOLS"
-          echo "SDK hazır:"
-          ls "$ANDROID_HOME/build-tools/$BUILD_TOOLS/aidl"
+          echo "--- kurulan build-tools ---"
+          ls "$SDK_DIR/build-tools"
+          ls -l "$SDK_DIR/build-tools/$BUILD_TOOLS/aidl"
 
       - name: Önbelleği hazırla
         uses: actions/cache@v4
@@ -56,7 +64,7 @@ jobs:
           path: |
             ~/.buildozer
             .buildozer
-          key: buildozer-${{ hashFiles('buildozer.spec') }}-v2
+          key: buildozer-${{ hashFiles('buildozer.spec') }}-v3
           restore-keys: |
             buildozer-
 
@@ -68,10 +76,6 @@ jobs:
           docker run --rm \
             --volume "$PWD":/home/user/hostcwd \
             --volume "$HOME/.buildozer":/home/user/.buildozer \
-            --volume "$ANDROID_HOME":/home/user/android-sdk \
-            --env ANDROIDSDK=/home/user/android-sdk \
-            --env ANDROIDAPI=$ANDROID_API \
-            --env ANDROIDMINAPI=24 \
             kivy/buildozer:latest \
             android debug
 
