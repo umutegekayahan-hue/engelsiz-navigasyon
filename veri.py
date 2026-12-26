@@ -75,7 +75,11 @@ YAZI_BOYUTU_MAKS = 22
 SES_METINLERI = {
     "hosgeldiniz": "Engelsiz Navigasyon Sistemine hoş geldiniz.",
     "neredesiniz": "Lütfen şu an bulunduğunuz konumu seçiniz.",
-    "bina_sec": "Lütfen gitmek istediğiniz binayı seçiniz.",
+    "bulundugun_bina_sec": "Lütfen bulunduğunuz binayı seçiniz.",
+    "hedef_sec": "Lütfen gitmek istediğiniz konumu seçiniz.",
+    "rota_takip": "Haritadaki okları takip ediniz. Hedefinize ulaştığınızda onaylayınız.",
+    "kat_degistir": "Haritadaki rotayı takip ediniz. Kat değiştirdiğinizde onaylayınız.",
+    "hedefe_ulasildi": "Hedefinize ulaştınız. Yeni bir hedef seçebilirsiniz.",
     "kat_sec": "Lütfen bulunduğunuz katı seçiniz.",
     "merdiven_bulunamadi": (
         "Bu katta tanımlı merdiven bulunamadı. Lütfen görevliye başvurun."
@@ -128,7 +132,10 @@ def harita_yolu(dosya_adi):
 
 def ses_yolu(ses_id):
   """Projeyle gelen mp3'ün tam yolunu döndürür (yoksa adı döner)."""
-  return dosya_ara(f"{ses_id}.mp3", "sesler")
+  # Kaynak dosyalar repo kökünde; eski masaüstü sürümünde sesler/ içinde.
+  ad = f"{ses_id}.mp3"
+  yol = dosya_ara(ad, "sesler")
+  return yol if os.path.isfile(yol) else dosya_ara(ad)
 
 
 # ---------------------------------------------------------------------------
@@ -217,3 +224,39 @@ def acil_cikis_hedefi(kat_id, mekanlar, mevcut_konum):
   if kat_id in (1, EK_BINA):
     return en_yakin_cikis(mekanlar, mevcut_konum)
   return mekanlar.get(MERDIVEN)
+
+
+def kat_adi(kat_id):
+  """Veri anahtarlarını değiştirmeden kullanıcıya okunabilir kat adı."""
+  if kat_id == 1:
+    return "Zemin Kat"
+  if isinstance(kat_id, int):
+    return f"{kat_id}. Kat"
+  return str(kat_id)
+
+
+def rota_oklari(noktalar, aralik=34, uzunluk=5, yarim_genislik=4):
+  """Ekran koordinatlarında rotanın gerçek ilerleme yönüne bakan oklar.
+
+  Çok kısa parçaları atlar, aynı uzunlukta görünüm için uzun
+  parçalara eşit aralıklarla yerleştirir. Rota verisini değiştirmez.
+  """
+  oklar = []
+  for (x1, y1), (x2, y2) in zip(noktalar, noktalar[1:]):
+    dx, dy = x2 - x1, y2 - y1
+    mesafe = math.hypot(dx, dy)
+    if mesafe < uzunluk * 3:
+      continue
+    ux, uy = dx / mesafe, dy / mesafe
+    adet = max(1, int(mesafe / aralik))
+    for i in range(adet):
+      t = (i + 0.5) / adet
+      x, y = x1 + t * dx, y1 + t * dy
+      oklar.append((
+          x - ux * uzunluk - uy * yarim_genislik,
+          y - uy * uzunluk + ux * yarim_genislik,
+          x, y,
+          x - ux * uzunluk + uy * yarim_genislik,
+          y - uy * uzunluk - ux * yarim_genislik,
+      ))
+  return oklar

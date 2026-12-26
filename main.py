@@ -6,15 +6,14 @@ harita, rota çizimi, butonlar, seslendirme.
 Masaüstünde denemek için:  python main.py
 """
 
-import threading
+import math
 
 from kivy.app import App
 from kivy.clock import Clock
-from kivy.core.audio import SoundLoader
 from kivy.core.window import Window
-from kivy.graphics import Color, Ellipse, Line, Rectangle
+from kivy.graphics import Color, Ellipse, Line
 from kivy.metrics import dp
-from kivy.properties import BooleanProperty, StringProperty
+from kivy.properties import StringProperty
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.floatlayout import FloatLayout
@@ -22,11 +21,11 @@ from kivy.uix.image import Image
 from kivy.uix.label import Label
 from kivy.uix.popup import Popup
 from kivy.uix.screenmanager import Screen, ScreenManager
-from kivy.uix.scrollview import ScrollView
-from kivy.uix.spinner import Spinner
+from kivy.uix.spinner import Spinner, SpinnerOption
 from kivy.uix.widget import Widget
 
 import veri
+from ses import SesYoneticisi
 
 YESIL = (0.16, 0.65, 0.27, 1)
 KIRMIZI = (0.86, 0.21, 0.27, 1)
@@ -43,123 +42,136 @@ ROTA_RENK = {"mavi": (0.1, 0.4, 0.9, 1), "kirmizi": (0.9, 0.1, 0.1, 1)}
 # HARİTA + ROTA ÇİZİM ALANI
 # ---------------------------------------------------------------------------
 class HaritaAlani(FloatLayout):
-  """Haritayı gösterir; rota ve etiketleri üstüne çizer.
-
-  Harita resmi orijinal piksel koordinatlarıyla çizilir; rota noktaları da
-  aynı koordinat sisteminde olduğu için birebir hizalanır.
-  """
+  """Rota ve konum, yeniden boyutlandırmada da aynı haritaya sabitlenir."""
 
   def __init__(self, **kwargs):
     super().__init__(**kwargs)
     self.kat_id = None
     self.mekanlar = {}
-    self._resim = None
-    self._resim_genislik = 1200
-    self._resim_yukseklik = 800
     self._yazi_boyutu = 9
-
-    self.bg = Widget()
-    self.add_widget(self.bg)
+    self._rota = []
+    self._rota_rengi = "mavi"
+    self._konum = None
+    self._merkez = None
+    self._dalga = None
+    self._dalga_renk = None
+    self._animasyon = None
+    self._zaman = 0
     self.img = Image(allow_stretch=True, keep_ratio=True)
     self.add_widget(self.img)
+    self.rota_katmani = Widget()
+    self.add_widget(self.rota_katmani)
     self.overlay = Widget()
     self.add_widget(self.overlay)
-    self.bind(pos=self._yeniden_ciz, size=self._yeniden_ciz)
-    self.overlay.bind(pos=self._yeniden_ciz, size=self._yeniden_ciz)
+    self.konum_katmani = Widget()
+    self.add_widget(self.konum_katmani)
+    self._cizim = Clock.create_trigger(self._yeniden_ciz, 0)
+    self.bind(pos=self._cizim, size=self._cizim)
+    self.img.bind(texture_size=self._cizim)
 
-  # -- yükleme -----------------------------------------------------------
   def yukle(self, kat_id, yazi_boyutu=9):
+    self.temizle()
     self.kat_id = kat_id
     self.mekanlar = dict(veri.KATLAR[kat_id]["mekanlar"])
     self._yazi_boyutu = yazi_boyutu
     yol = veri.harita_yolu(veri.KATLAR[kat_id]["dosya"])
-    try:
+    if self.img.source != yol:
       self.img.source = yol
-      self.img.reload()
-      self._resim_genislik = self.img.texture_size[0] or 1200
-      self._resim_yukseklik = self.img.texture_size[1] or 800
-    except Exception as hata:
-      print("Harita yüklenemedi:", yol, hata)
-      self.img.source = ""
-      self._resim_genislik, self._resim_yukseklik = 1200, 800
-    self._yeniden_ciz()
+    self._cizim()
 
-  # -- koordinat dönüşümü ------------------------------------------------
+  def temizle(self):
+    self._rota = []
+    self._konum = None
+    self._merkez = self._dalga = self._dalga_renk = None
+    self.rota_katmani.canvas.clear()
+    self.konum_katmani.canvas.clear()
+    if self._animasyon is not None:
+      self._animasyon.cancel()
+      self._animasyon = None
+
   def _olcek(self):
-    """Resim pikselinden ekran pikseline oran (ve kaydırma)."""
     w, h = self.size
-    if not self._resim_genislik or not self._resim_yukseklik:
-      return 1.0, 0.0, 0.0
-    oran = min(w / self._resim_genislik, h / self._resim_yukseklik)
-    kaydir_x = self.x + (w - self._resim_genislik * oran) / 2
-    kaydir_y = self.y + (h - self._resim_yukseklik * oran) / 2
-    return oran, kaydir_x, kaydir_y
+    rw, rh = self.img.texture_size
+    oran = min(w / rw, h / rh)
+    return (oran, self.x + (w - rw * oran) / 2,
+            self.y + (h - rh * oran) / 2)
 
   def _donustur(self, nokta):
     oran, kx, ky = self._olcek()
     px, py = nokta
-    # Kivy'de y aşağıdan yukarı; harita koordinatları yukarıdan aşağı.
-    return (kx + px * oran, ky + (self._resim_yukseklik - py) * oran)
+    return kx + px * oran, ky + (self.img.texture_size[1] - py) * oran
 
-  # -- çizim -------------------------------------------------------------
   def _yeniden_ciz(self, *_):
+    # Eski katın etiketlerini/canvas talimatlarını tamamen kaldır.
+    self.overlay.clear_widgets()
     self.overlay.canvas.clear()
-    if self.kat_id is None:
+    self.rota_katmani.canvas.clear()
+    self.konum_katmani.canvas.clear()
+    self._merkez = self._dalga = self._dalga_renk = None
+    if self.kat_id is None or not all(self.img.texture_size):
       return
-    with self.overlay.canvas:
-      for isim, bilgi in self.mekanlar.items():
-        kx, ky = self._donustur(bilgi["konum"])
-        kkx, kky = self._donustur(bilgi["kapi"])
-        # kapı noktası (sarı)
+    if len(self._rota) >= 2:
+      noktalar = [self._donustur(nokta) for nokta in self._rota]
+      duz = [koordinat for nokta in noktalar for koordinat in nokta]
+      with self.rota_katmani.canvas:
+        Color(1, 1, 1, 0.95)
+        Line(points=duz, width=dp(5), joint="round", cap="round")
+        Color(*ROTA_RENK.get(self._rota_rengi, ROTA_RENK["mavi"]))
+        Line(points=duz, width=dp(3.5), joint="round", cap="round")
+        Color(1, 1, 1, 1)
+        for ok in veri.rota_oklari(noktalar, dp(34), dp(5), dp(3)):
+          Line(points=ok, width=dp(1.4), cap="round", joint="round")
+    for isim, bilgi in self.mekanlar.items():
+      kx, ky = self._donustur(bilgi["konum"])
+      kkx, kky = self._donustur(bilgi["kapi"])
+      with self.overlay.canvas:
         Color(*SARI)
         Ellipse(pos=(kkx - dp(3), kky - dp(3)), size=(dp(6), dp(6)))
-        # mekan noktası (kırmızı)
-        Color(0.9, 0.1, 0.1, 1)
-        Ellipse(pos=(kx - dp(5), ky - dp(5)), size=(dp(10), dp(10)))
-        # isim
-        Color(0, 0, 0, 1)
-        boyut = max(self._yazi_boyutu, 8) * 1.6
-        self.overlay.canvas.add(
-            Line(circle=(kx, ky, 0.1))  # tutamaç; asıl yazı aşağıda
-        )
-        etiket = Label(
-            text=isim,
-            font_size=f"{boyut}sp",
-            color=(0, 0, 0, 1),
-            size_hint=(None, None),
-            bold=True,
-        )
-        etiket.texture_update()
-        etiket.size = etiket.texture_size
-        etiket.pos = (kx - etiket.width / 2, ky + dp(8))
-        self.overlay.add_widget(etiket)
+        Color(0.65, 0.12, 0.12, 1)
+        Ellipse(pos=(kx - dp(4), ky - dp(4)), size=(dp(8), dp(8)))
+      etiket = Label(
+          text=isim, font_size=f"{max(self._yazi_boyutu, 8) * 1.6}sp",
+          color=(0, 0, 0, 1), size_hint=(None, None), bold=True,
+          outline_width=1, outline_color=(1, 1, 1, 1),
+      )
+      etiket.texture_update()
+      etiket.size = etiket.texture_size
+      etiket.pos = (kx - etiket.width / 2, ky + dp(11))
+      self.overlay.add_widget(etiket)
+    if self._konum is not None:
+      x, y = self._donustur(self._konum)
+      self._merkez = (x, y)
+      with self.konum_katmani.canvas:
+        self._dalga_renk = Color(0.02, 0.55, 0.24, 0.55)
+        self._dalga = Line(circle=(x, y, dp(14)), width=dp(2.5))
+        Color(1, 1, 1, 1)
+        Ellipse(pos=(x-dp(11), y-dp(11)), size=(dp(22), dp(22)))
+        Color(0.02, 0.53, 0.22, 1)
+        Ellipse(pos=(x-dp(8), y-dp(8)), size=(dp(16), dp(16)))
+        Color(1, 1, 1, 1)
+        Ellipse(pos=(x-dp(2.5), y-dp(2.5)), size=(dp(5), dp(5)))
+      if self._animasyon is None:
+        self._zaman = 0
+        self._animasyon = Clock.schedule_interval(self._nabiz, 1/25)
+      self._nabiz(0)
 
-  def yazilari_buyut(self):
-    self._yazi_boyutu = min(self._yazi_boyutu + 4, veri.YAZI_BOYUTU_MAKS)
-    # Etiketleri temizleyip yeniden çiz
-    for cocuk in list(self.overlay.children):
-      self.overlay.remove_widget(cocuk)
-    self._yeniden_ciz()
+  def _nabiz(self, dt):
+    if self._merkez is None or self._dalga is None:
+      return
+    self._zaman = (self._zaman + dt) % 1.8
+    t = (1 - math.cos(2 * math.pi * self._zaman / 1.8)) / 2
+    x, y = self._merkez
+    self._dalga.circle = (x, y, dp(14 + 10*t))
+    self._dalga_renk.a = 0.7 - 0.45*t
 
   def rota_ciz(self, baslangic, hedef, renk="mavi"):
-    noktalar = veri.rota_noktalari(baslangic, hedef)
-    if len(noktalar) < 2:
-      return
-    rgba = ROTA_RENK.get(renk, ROTA_RENK["mavi"])
-    with self.overlay.canvas:
-      Color(*rgba)
-      for i in range(len(noktalar) - 1):
-        x1, y1 = self._donustur(noktalar[i])
-        x2, y2 = self._donustur(noktalar[i + 1])
-        Line(points=[x1, y1, x2, y2], width=dp(4))
-        # ok başı
-        Ellipse(pos=(x2 - dp(4), y2 - dp(4)), size=(dp(8), dp(8)))
+    self._rota = veri.rota_noktalari(baslangic, hedef)
+    self._rota_rengi = renk
+    self._cizim()
 
-  def halka_ciz(self, konum, renk=MAVI):
-    x, y = self._donustur(konum)
-    with self.overlay.canvas:
-      Color(*renk)
-      Line(circle=(x, y, dp(14)), width=dp(3))
+  def halka_ciz(self, konum):
+    self._konum = konum
+    self._cizim()
 
 
 # ---------------------------------------------------------------------------
@@ -217,6 +229,7 @@ class GirisEkrani(Screen):
         (1, 0.76, 0.03, 1) if self.app.engelli_modu
         else (0.85, 0.85, 0.85, 1)
     )
+    self.app.tema_uygula(self)
 
   def on_pre_enter(self, *_):
     self.btn_engelli.text = self._engelli_metni()
@@ -245,7 +258,7 @@ class BinaEkrani(Screen):
     kutu.add_widget(Button(
         text="< Geri Dön", size_hint=(1, 0.12),
         background_color=GRI,
-        on_release=lambda *_: self.app.giris_ekranina_gec(),
+        on_release=lambda *_: self.app.geri(),
     ))
     self.add_widget(kutu)
 
@@ -256,7 +269,7 @@ class BinaEkrani(Screen):
       self.app.haritaya_gec(veri.EK_BINA)
 
   def on_pre_enter(self, *_):
-    self.app.ses_cal("bina_sec")
+    self.app.ses_cal("bulundugun_bina_sec")
 
 
 class KatEkrani(Screen):
@@ -273,7 +286,7 @@ class KatEkrani(Screen):
     self.kutu.add_widget(self.butonlar)
     self.kutu.add_widget(Button(
         text="< Geri Dön", size_hint=(1, 0.12), background_color=GRI,
-        on_release=lambda *_: self.app.bina_secim_ekranina_gec(),
+        on_release=lambda *_: self.app.geri(),
     ))
     self.add_widget(self.kutu)
 
@@ -282,7 +295,7 @@ class KatEkrani(Screen):
     for kat in veri.kat_listesi(self.app.engelli_modu):
       renk = veri.KAT_RENKLERI[kat]
       self.butonlar.add_widget(Button(
-          text=f"{kat}. KAT", font_size="22sp",
+          text=veri.kat_adi(kat), font_size="22sp",
           background_color=_hex_to_rgba(renk),
           on_release=lambda _b, k=kat: self.app.haritaya_gec(k),
       ))
@@ -291,86 +304,95 @@ class KatEkrani(Screen):
           text="Engelli modunda yalnızca zemin kat kullanılabilir.",
           font_size="14sp", color=(0.1, 0.2, 0.8, 1),
       ))
+    self.app.tema_uygula(self)
     self.app.ses_cal("kat_sec")
 
 
 class HaritaEkrani(Screen):
-  """Harita + sağ/sol yönlendirme paneli."""
+  """Harita + yönlendirme paneli."""
 
   def __init__(self, app, **kwargs):
     super().__init__(name="harita", **kwargs)
     self.app = app
     kok = BoxLayout(orientation="horizontal")
-
     self.harita = HaritaAlani()
     kok.add_widget(self.harita)
-
     panel = BoxLayout(orientation="vertical", size_hint=(None, 1),
-                      width=dp(230), padding=dp(8), spacing=dp(6))
+                      width=dp(260), padding=dp(8), spacing=dp(5))
     self.panel = panel
 
     panel.add_widget(Button(
-        text="< Geri", size_hint=(1, 0.08), background_color=GRI,
-        on_release=lambda *_: self.app.haritadan_geri(),
+        text="< Geri", size_hint=(1, 0.12), background_color=GRI,
+        font_size="16sp", on_release=lambda *_: self.app.haritadan_geri(),
     ))
-    self.baslik = Label(text="YÖNLENDİRME", font_size="17sp", bold=True,
-                        size_hint=(1, 0.1))
+    self.baslik = Label(text="YÖNLENDİRME", font_size="16sp", bold=True,
+                        size_hint=(1, 0.16), halign="center", valign="middle")
+    self.baslik.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
     panel.add_widget(self.baslik)
-
-    self.engelli_lbl = Label(text="♿ Engelsiz Mod", font_size="12sp",
-                             color=(0, 0, 0.9, 1), size_hint=(1, 0.06))
+    self.engelli_lbl = Label(text="", font_size="13sp", size_hint=(1, 0.07))
     panel.add_widget(self.engelli_lbl)
-
-    self.soru = Label(text="...", font_size="14sp", size_hint=(1, 0.2),
+    self.soru = Label(text="...", font_size="16sp", size_hint=(1, 0.30),
                       halign="center", valign="middle")
     self.soru.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
     panel.add_widget(self.soru)
 
-    # Kat seçici
-    self.kat_kutusu = BoxLayout(size_hint=(1, 0.1), spacing=dp(4))
+    self.kat_kutusu = BoxLayout(size_hint=(1, 0.13), spacing=dp(4))
     self.kat_kutusu.add_widget(Button(
-        text="<", on_release=lambda *_: self._kat_kaydir(-1)))
-    self.kat_lbl = Label(text="1. KAT", font_size="15sp", bold=True)
+        text="<", size_hint_x=0.22, background_color=GRI,
+        on_release=lambda *_: self._kat_kaydir(-1)))
+    self.kat_lbl = Label(text="Zemin Kat", font_size="16sp", bold=True)
     self.kat_kutusu.add_widget(self.kat_lbl)
     self.kat_kutusu.add_widget(Button(
-        text=">", on_release=lambda *_: self._kat_kaydir(1)))
+        text=">", size_hint_x=0.22, background_color=GRI,
+        on_release=lambda *_: self._kat_kaydir(1)))
     panel.add_widget(self.kat_kutusu)
 
-    # Mekan seçici
-    self.spinner = Spinner(text="Seçiniz", values=[], size_hint=(1, 0.1),
-                           font_size="14sp")
+    self.spinner = Spinner(text="Seçiniz", values=[], size_hint=(1, 0.16),
+                           font_size="15sp", background_color=GRI,
+                           option_cls=OkunabilirSecenek)
     panel.add_widget(self.spinner)
-
     self.btn_onayla = Button(
-        text="ONAYLA", size_hint=(1, 0.12), font_size="16sp",
+        text="ONAYLA", size_hint=(1, 0.16), font_size="16sp",
         background_color=YESIL, on_release=lambda *_: self._onayla(),
     )
     panel.add_widget(self.btn_onayla)
-
     self.btn_evet = Button(
-        text="EVET, ULAŞTIM", size_hint=(1, 0.12), font_size="16sp",
-        background_color=YESIL, on_release=lambda *_: self._evet(),
+        text="EVET, ULAŞTIM", size_hint=(1, 0.16), font_size="16sp",
+        background_color=YESIL, on_release=lambda *_: self.app.ilerle(),
     )
     self.btn_hayir = Button(
-        text="HAYIR, ULAŞMADIM", size_hint=(1, 0.12), font_size="14sp",
-        background_color=KIRMIZI, on_release=lambda *_: self._hayir(),
+        text="HAYIR, ULAŞMADIM", size_hint=(1, 0.16), font_size="15sp",
+        background_color=KIRMIZI,
+        on_release=lambda *_: self.app.ulasamama_penceresi(),
     )
     panel.add_widget(self.btn_evet)
     panel.add_widget(self.btn_hayir)
-    panel.add_widget(Widget(size_hint=(1, 0.02)))
+    self.ses_uyari = Label(text="", font_size="12sp", halign="center",
+                          valign="middle", size_hint=(1, 0.13))
+    self.ses_uyari.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
+    panel.add_widget(self.ses_uyari)
+    self.app.bind(ses_durum=self._ses_durum_degisti)
     panel.add_widget(Button(
-        text="⚠️ ACİL ÇIKIŞ", size_hint=(1, 0.16), font_size="18sp",
+        text="ACİL ÇIKIŞ", size_hint=(1, 0.16), font_size="16sp",
         bold=True, background_color=KOYU_KIRMIZI,
         on_release=lambda *_: self.app.acil_durum(),
     ))
-
     kok.add_widget(panel)
     self.add_widget(kok)
 
-  # -- yardımcılar -------------------------------------------------------
+  @staticmethod
+  def _goster(bilesen, gorunur, oran):
+    bilesen.opacity = 1 if gorunur else 0
+    bilesen.disabled = not gorunur
+    bilesen.size_hint_y = oran if gorunur else 0
+
+  def _ses_durum_degisti(self, _app, mesaj):
+    self.ses_uyari.text = mesaj
+    self._goster(self.ses_uyari, bool(mesaj), 0.15)
+
   def _kat_kaydir(self, yon):
     self.app.hedef_kat_kaydir(yon)
-    self.kat_lbl.text = f"{self.app.secili_hedef_kat}. KAT"
+    self.kat_lbl.text = veri.kat_adi(self.app.secili_hedef_kat)
     self.spinner.values = veri.hedef_mekan_listesi(
         self.app.secili_hedef_kat, self.app.engelli_modu
     )
@@ -378,115 +400,102 @@ class HaritaEkrani(Screen):
 
   def _onayla(self):
     self.app.onayla(self.spinner.text)
-    self.spinner.text = "Seçiniz"
 
-  def _evet(self):
-    self.app.ilerle()
-
-  def _hayir(self):
-    self.app.ulasamama_penceresi()
-
-  # -- ekran kurulumu ----------------------------------------------------
   def on_pre_enter(self, *_):
+    self.guncelle()
+
+  def on_pre_leave(self, *_):
+    self.harita.temizle()
+
+  def guncelle(self):
     app = self.app
     self.harita.yukle(app.su_anki_kat, app.yazi_boyutu)
-    baslik = (f"{app.su_anki_kat}. KAT"
-              if isinstance(app.su_anki_kat, int) else app.su_anki_kat)
-    self.baslik.text = f"{baslik}\nYÖNLENDİRME"
-    self.engelli_lbl.text = "♿ Engelsiz Mod" if app.engelli_modu else ""
+    self.baslik.text = f"{veri.kat_adi(app.su_anki_kat)}\nYÖNLENDİRME"
+    self.engelli_lbl.text = "Engelsiz Mod" if app.engelli_modu else ""
+    self._goster(self.engelli_lbl, app.engelli_modu, 0.07)
+    self._ses_durum_degisti(app, app.ses_durum)
     self.arayuzu_kur()
+    app.tema_uygula(self)
 
   def arayuzu_kur(self):
-    """Uygulama durumuna göre paneli göster/gizle."""
     app = self.app
-    self.btn_evet.disabled = True
-    self.btn_hayir.disabled = True
-    self.spinner.disabled = False
-    self.btn_onayla.disabled = False
-    self.kat_kutusu.opacity = 0
-    self.kat_kutusu.disabled = True
-    self.spinner.values = list(app.hedef_mekanlar.keys())
+    self._goster(self.btn_evet, False, 0.16)
+    self._goster(self.btn_hayir, False, 0.16)
+    self._goster(self.spinner, False, 0.16)
+    self._goster(self.btn_onayla, False, 0.16)
+    self._goster(self.kat_kutusu, False, 0.13)
     self.spinner.text = "Seçiniz"
+    if app.baslangic_verisi:
+      self.harita.halka_ciz(app.baslangic_verisi["konum"])
 
     if app.acil_durum_aktif:
-      self.kat_kutusu.opacity = 0
-      self.spinner.opacity = 0
-      self.btn_onayla.opacity = 0
       hedef = veri.acil_cikis_hedefi(
           app.su_anki_kat, app.mekanlar, app.baslangic_verisi["konum"]
       )
+      if hedef is None:
+        anahtar = ("cikis_yok" if app.su_anki_kat in (1, veri.EK_BINA)
+                   else "merdiven_bulunamadi")
+        self.soru.text = veri.SES_METINLERI[anahtar]
+        return
+      self.harita.rota_ciz(app.baslangic_verisi, hedef, "kirmizi")
       if app.su_anki_kat in (1, veri.EK_BINA):
-        if hedef is None:
-          self.soru.text = veri.SES_METINLERI["cikis_yok"]
-        else:
-          self.soru.text = (
-              "Zemin kattasınız! Lütfen en yakın ana çıkış kapısına ilerleyin."
-          )
-          self.harita.rota_ciz(app.baslangic_verisi, hedef, "kirmizi")
+        self.soru.text = "Haritada gösterilen çıkışa ulaştınız mı?"
         self.btn_evet.text = "EVET, ULAŞTIM"
       else:
-        self.soru.text = (
-            "Acil Durum! Lütfen merdivenleri kullanarak bir alt kata inin.\n"
-            "İndiniz mi?"
-        )
-        if hedef is None:
-          self.soru.text = veri.SES_METINLERI["merdiven_bulunamadi"]
-        else:
-          self.harita.rota_ciz(app.baslangic_verisi, hedef, "kirmizi")
+        self.soru.text = "Gösterilen merdivene ulaşıp bir alt kata indiniz mi?"
         self.btn_evet.text = "ALT KATA İNDİM"
-      self.btn_evet.disabled = False
+      self._goster(self.btn_evet, True, 0.16)
       return
 
     if app.hedef_kat_id is not None and app.asama in (2, 3):
-      self.spinner.opacity = 0
-      self.btn_onayla.opacity = 0
       if app.su_anki_kat == app.hedef_kat_id:
         self.harita.rota_ciz(
-            app.baslangic_verisi,
-            app.mekanlar[app.hedef_mekan_adi],
-            "mavi",
+            app.baslangic_verisi, app.mekanlar[app.hedef_mekan_adi], "mavi"
         )
         self.soru.text = f"{app.hedef_mekan_adi} hedefine ulaştınız mı?"
         self.btn_evet.text = "EVET, ULAŞTIM"
-        self.btn_hayir.disabled = False
+        self._goster(self.btn_hayir, True, 0.16)
       else:
         merdiven = app.mekanlar.get(veri.MERDIVEN)
         if merdiven is None:
           self.soru.text = veri.SES_METINLERI["merdiven_bulunamadi"]
-        else:
-          self.harita.rota_ciz(app.baslangic_verisi, merdiven, "mavi")
-          self.soru.text = (
-              f"Lütfen merdivenleri kullanarak {app.hedef_kat_id}. kata "
-              "ilerleyin.\nKat değiştirdiniz mi?"
-          )
+          return
+        self.harita.rota_ciz(app.baslangic_verisi, merdiven, "mavi")
+        sonraki = veri.sonraki_kat(app.su_anki_kat, app.hedef_kat_id)
+        self.soru.text = f"Bir sonraki kat: {veri.kat_adi(sonraki)}.\nKat değiştirdiniz mi?"
         self.btn_evet.text = "KAT DEĞİŞTİRDİM"
-      self.btn_evet.disabled = False
+      self._goster(self.btn_evet, True, 0.16)
       return
 
     if app.asama == 0:
-      self.soru.text = "Lütfen şu an nerede olduğunuzu seçin:"
-    elif app.asama == 1:
+      self.soru.text = "Lütfen bulunduğunuz konumu seçiniz:"
+      self.spinner.values = list(app.hedef_mekanlar)
+    else:
       self.soru.text = "Nereye gitmek istiyorsunuz?"
       if app.su_anki_kat != veri.EK_BINA:
-        self.kat_kutusu.opacity = 1
-        self.kat_kutusu.disabled = False
-        self.kat_lbl.text = f"{app.secili_hedef_kat}. KAT"
+        self._goster(self.kat_kutusu, True, 0.13)
+        self.kat_lbl.text = veri.kat_adi(app.secili_hedef_kat)
         self.spinner.values = veri.hedef_mekan_listesi(
             app.secili_hedef_kat, app.engelli_modu
         )
-      self.spinner.opacity = 1
-      self.btn_onayla.opacity = 1
+      else:
+        self.spinner.values = list(app.hedef_mekanlar)
+    self._goster(self.spinner, True, 0.16)
+    self._goster(self.btn_onayla, True, 0.16)
 
-    if app.baslangic_verisi:
-      self.harita.halka_ciz(app.baslangic_verisi["konum"])
+
+class OkunabilirSecenek(SpinnerOption):
+  def __init__(self, **kwargs):
+    super().__init__(**kwargs)
+    self.background_normal = self.background_down = ""
+    self.background_color = (0.12, 0.17, 0.25, 1)
+    self.color = (1, 1, 1, 1)
+    self.font_size = "15sp"
+    self.height = dp(44)
 
 
 class QrEkrani(Screen):
-  """Kamera ile QR okuma. Android'de kamera izni ister.
-
-  Kamera/QR kütüphanesi yoksa kullanıcıyı manuel girişe yönlendirir;
-  uygulamanın geri kalanı QR'sız tam çalışır.
-  """
+  """QR geliştirmesi bitene dek manuel girişe yönlendirir."""
 
   def __init__(self, app, **kwargs):
     super().__init__(name="qr", **kwargs)
@@ -505,240 +514,297 @@ class QrEkrani(Screen):
     ))
     kutu.add_widget(Button(
         text="< Geri Dön", size_hint=(1, 0.12), background_color=GRI,
-        on_release=lambda *_: self.app.giris_ekranina_gec(),
+        on_release=lambda *_: self.app.geri(),
     ))
     self.add_widget(kutu)
 
   def on_pre_enter(self, *_):
-    self.durum.text = "Kamera başlatılıyor..."
-    Clock.schedule_once(self._kamerayi_baslat, 0.3)
-
-  def _kamerayi_baslat(self, *_):
-    try:
-      from kivy.uix.camera import Camera  # noqa: F401
-      from pyzbar.pyzbar import decode  # noqa: F401
-    except Exception as hata:
-      print("QR/kamera kullanılamıyor:", hata)
-      self.durum.text = (
-          "Bu cihazda kamera/QR okuyucu kullanılamıyor.\n"
-          "Manuel giriş ile devam edebilirsiniz."
-      )
-      return
-    # Kamera erişilebiliyorsa okuma döngüsü burada başlatılır.
-    self.durum.text = "Kamera hazır. QR kodu gösterin."
-    Clock.schedule_interval(self._oku, 0.2)
-
-  def _oku(self, *_):
-    # Gerçek kamera karesi alınabilirse burada decode edilir.
-    # Okunamazsa döngü devam eder; kullanıcı manuel devam edebilir.
-    return True
+    self.app.ses_durdur()
+    self.durum.text = (
+        "QR kod okuyucu henüz tamamlanmadı.\n"
+        "Manuel giriş ile devam edebilirsiniz."
+    )
 
 
 # ---------------------------------------------------------------------------
 # UYGULAMA
 # ---------------------------------------------------------------------------
 class NavigasyonApp(App):
+  ses_durum = StringProperty("")
 
   def build(self):
     self.title = "Engelsiz Navigasyon Sistemi"
     self.engelli_modu = False
     self.tema_modu = "aydinlik"
     self.yazi_boyutu = 9
-
+    self.ekran_gecmisi = []
+    self._popup = None
     self.su_anki_kat = 1
     self.mekanlar = {}
     self.hedef_mekanlar = {}
-    self.asama = 0
-    self.baslangic_verisi = None
-    self.baslangic_belirlendi = False
-    self.hedef_kat_id = None
-    self.hedef_mekan_adi = None
-    self.acil_durum_aktif = False
-    self.merdivenden_geldi = False
-    self.secili_hedef_kat = None
-    self._ses = None
-    self._ses_kilidi = threading.Lock()
-
+    self._durum_temizle(1)
+    self._ses_yoneticisi = SesYoneticisi(
+        lambda mesaj: setattr(self, "ses_durum", mesaj)
+    )
     self.sm = ScreenManager()
     self.sm.add_widget(GirisEkrani(self))
     self.sm.add_widget(BinaEkrani(self))
     self.sm.add_widget(KatEkrani(self))
     self.sm.add_widget(HaritaEkrani(self))
     self.sm.add_widget(QrEkrani(self))
+    self.tema_degistir(self.tema_modu)
+    Window.bind(on_keyboard=self._sistem_geri)
     return self.sm
 
-  # -- ses ---------------------------------------------------------------
   def ses_cal(self, ses_id):
-    metin = veri.SES_METINLERI.get(ses_id)
-    if not metin:
+    self._ses_yoneticisi.cal(ses_id)
+
+  def ses_durdur(self):
+    self._ses_yoneticisi.durdur()
+    self.ses_durum = ""
+
+  def on_stop(self):
+    Window.unbind(on_keyboard=self._sistem_geri)
+    self._ses_yoneticisi.kapat()
+
+  def on_pause(self):
+    self.ses_durdur()
+    return True
+
+  def _ekran_gec(self, ad):
+    if self.sm.current == ad:
       return
-
-    def cal():
-      with self._ses_kilidi:
-        try:
-          yol = veri.ses_yolu(ses_id)
-          if not __import__("os").path.exists(yol):
-            print("Ses dosyası yok, atlandı:", yol)
-            return
-          if self._ses is not None:
-            self._ses.stop()
-            self._ses.unload()
-          self._ses = SoundLoader.load(yol)
-          if self._ses:
-            self._ses.play()
-        except Exception as hata:
-          print("Seslendirme hatası:", hata)
-
-    threading.Thread(target=cal, daemon=True).start()
-
-  # -- ekran geçişleri ---------------------------------------------------
-  def giris_ekranina_gec(self):
-    self.sm.current = "giris"
+    self.ses_durdur()
+    self.ekran_gecmisi.append(self.sm.current)
+    self.sm.current = ad
 
   def bina_secim_ekranina_gec(self):
-    self.sm.current = "bina"
+    self._ekran_gec("bina")
 
   def kat_secim_ekranina_gec(self):
-    self.sm.current = "kat"
+    self._ekran_gec("kat")
 
   def qr_ekranina_gec(self):
-    self.sm.current = "qr"
+    self._ekran_gec("qr")
+
+  def geri(self):
+    if not self.ekran_gecmisi:
+      return False
+    if self.sm.current == "harita":
+      self._durum_temizle(1)
+    self.ses_durdur()
+    self.sm.current = self.ekran_gecmisi.pop()
+    return True
+
+  def _sistem_geri(self, _window, key, *_):
+    if key != 27:
+      return False
+    if self._popup is not None:
+      self._popup.dismiss()
+      return True
+    # Açılır oda listesi varsa önce onu kapat.
+    if self.sm.current == "harita":
+      spinner = self.sm.get_screen("harita").spinner
+      if spinner.is_open:
+        spinner.is_open = False
+        return True
+    return self.geri()
 
   def haritadan_geri(self):
-    self.su_anki_kat = 1
+    return self.geri()
+
+  def _durum_temizle(self, kat_id):
     self.asama = 0
     self.baslangic_verisi = None
     self.baslangic_belirlendi = False
+    self.baslangic_adi = None
     self.hedef_kat_id = None
     self.hedef_mekan_adi = None
     self.acil_durum_aktif = False
-    self.merdivenden_geldi = False
-    self.secili_hedef_kat = None
-    self.giris_ekranina_gec()
+    self.secili_hedef_kat = kat_id
 
-  # -- harita ekranı -----------------------------------------------------
   def haritaya_gec(self, kat_id, merdivenden=False):
-    self.su_anki_kat = kat_id
-    self.merdivenden_geldi = merdivenden
-    self.mekanlar = dict(veri.KATLAR[kat_id]["mekanlar"])
-    self.hedef_mekanlar = veri.engelli_haric_mekanlar(
-        self.mekanlar, self.engelli_modu
-    )
-    if merdivenden and veri.MERDIVEN in self.mekanlar:
-      self.baslangic_verisi = self.mekanlar[veri.MERDIVEN]
+    if kat_id not in veri.KATLAR:
+      return False
+    if self.engelli_modu and kat_id != 1:
+      return False
+    mekanlar = dict(veri.KATLAR[kat_id]["mekanlar"])
+    if merdivenden:
+      if veri.MERDIVEN not in mekanlar:
+        self.uyari("Uyarı", veri.SES_METINLERI["merdiven_bulunamadi"])
+        self.ses_cal("merdiven_bulunamadi")
+        return False
+      self.baslangic_verisi = mekanlar[veri.MERDIVEN]
+      self.baslangic_adi = veri.MERDIVEN
       self.baslangic_belirlendi = True
-    self.merdivenden_geldi = False
-    if kat_id != veri.EK_BINA and self.secili_hedef_kat is None:
-      self.secili_hedef_kat = kat_id
-    self.sm.current = "harita"
+    else:
+      self._durum_temizle(kat_id)
+    self.su_anki_kat = kat_id
+    self.mekanlar = mekanlar
+    self.hedef_mekanlar = veri.engelli_haric_mekanlar(mekanlar, self.engelli_modu)
+    # ScreenManager aynı ekran adı atandığında on_pre_enter tetiklemez.
+    # Kat değişiminde haritayı, başlığı ve paneli açıkça yenile.
+    if self.sm.current == "harita":
+      self._paneli_tazele()
+    else:
+      self._ekran_gec("harita")
+    if not merdivenden:
+      self.ses_cal("neredesiniz")
+    return True
 
   def tema_degistir(self, tema):
     self.tema_modu = tema
-    if tema == "karanlik":
-      Window.clearcolor = (0.13, 0.13, 0.13, 1)
-    else:
-      Window.clearcolor = (0.93, 0.93, 0.93, 1)
+    Window.clearcolor = (0.09, 0.12, 0.16, 1) if tema == "karanlik" else (0.95, 0.96, 0.98, 1)
+    self.tema_uygula(self.sm)
+
+  def tema_uygula(self, kok):
+    # Harita üzerindeki etiketlerin kendi kontrastı korunmalı.
+    if isinstance(kok, HaritaAlani):
+      return
+    if isinstance(kok, Button):
+      kok.background_normal = kok.background_down = ""
+      renk = kok.background_color
+      parlaklik = sum(a * (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
+                       for a, c in zip((0.2126, 0.7152, 0.0722), renk[:3]))
+      kok.color = (0, 0, 0, 1) if parlaklik > 0.179 else (1, 1, 1, 1)
+    elif isinstance(kok, Label):
+      kok.color = ((0.96, 0.97, 0.99, 1) if self.tema_modu == "karanlik"
+                   else (0.07, 0.10, 0.15, 1))
+    for cocuk in kok.children:
+      self.tema_uygula(cocuk)
+
+  def _popup_goster(self, popup):
+    self._popup = popup
+    popup.bind(on_dismiss=lambda *_: setattr(self, "_popup", None))
+    popup.open()
 
   def uyari(self, baslik, mesaj):
-    Popup(
-        title=baslik, content=Label(text=mesaj),
-        size_hint=(0.8, 0.4),
-    ).open()
+    etiket = Label(text=mesaj, halign="center", valign="middle",
+                   color=(1, 1, 1, 1))
+    etiket.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
+    self._popup_goster(Popup(title=baslik, content=etiket, size_hint=(0.8, 0.4)))
 
-  # -- durum makinesi ----------------------------------------------------
   def hedef_kat_kaydir(self, yon):
-    katlar = veri.kat_listesi(self.engelli_modu)
-    if len(katlar) < 2:
+    if self.asama != 1 or self.su_anki_kat == veri.EK_BINA:
       return
+    katlar = veri.kat_listesi(self.engelli_modu)
+    if self.secili_hedef_kat not in katlar:
+      self.secili_hedef_kat = self.su_anki_kat
+    if self.secili_hedef_kat not in katlar:
+      self.secili_hedef_kat = katlar[0]
     i = katlar.index(self.secili_hedef_kat)
     self.secili_hedef_kat = katlar[(i + yon) % len(katlar)]
 
   def onayla(self, secim):
     if secim in (None, "", "Seçiniz"):
-      return
-    if secim not in self.mekanlar:
-      return
-
-    if self.asama == 0 and not self.baslangic_belirlendi:
+      return False
+    if self.asama == 0:
+      if secim not in self.hedef_mekanlar:
+        return False
       self.baslangic_verisi = self.mekanlar[secim]
+      self.baslangic_adi = secim
       self.baslangic_belirlendi = True
       self.asama = 1
-      if self.su_anki_kat != veri.EK_BINA and self.secili_hedef_kat is None:
-        self.secili_hedef_kat = self.su_anki_kat
-      self.ses_cal("neredesiniz")
+      self.secili_hedef_kat = self.su_anki_kat
       self._paneli_tazele()
-      return
+      self.ses_cal("hedef_sec")
+      return True
 
-    if self.asama in (0, 1):
-      if self.baslangic_verisi is None:
-        self.ses_cal("neredesiniz")
-        self._paneli_tazele()
-        return
-      hedef_kat = self.su_anki_kat
-      if hedef_kat != veri.EK_BINA:
-        hedef_kat = self.secili_hedef_kat or self.su_anki_kat
-        self.secili_hedef_kat = hedef_kat
-      hedef_kaynak = veri.KATLAR.get(hedef_kat, {}).get("mekanlar")
-      if not hedef_kaynak or secim not in hedef_kaynak:
-        return
+    if self.asama != 1 or self.baslangic_verisi is None:
+      return False
+    hedef_kat = self.su_anki_kat if self.su_anki_kat == veri.EK_BINA else self.secili_hedef_kat
+    # Hedefi BULUNULAN katta değil, seçilen hedef katta doğrula.
+    if hedef_kat not in veri.KATLAR:
+      return False
+    if self.engelli_modu and hedef_kat != 1:
+      return False
+    if secim not in veri.hedef_mekan_listesi(hedef_kat, self.engelli_modu):
+      return False
+    if hedef_kat == self.su_anki_kat and secim == self.baslangic_adi:
+      self.uyari("Konum", "Zaten bu konumdasınız. Başka bir hedef seçiniz.")
+      self.ses_cal("hedef_sec")
+      return False
+    self.hedef_kat_id = hedef_kat
+    self.hedef_mekan_adi = secim
+    self.asama = 2 if hedef_kat == self.su_anki_kat else 3
+    self._paneli_tazele()
+    self._rota_sesi()
+    return True
 
-      self.hedef_kat_id = hedef_kat
-      self.hedef_mekan_adi = secim
-      self.asama = 2 if hedef_kat == self.su_anki_kat else 3
-      self._paneli_tazele()
+  def _rota_sesi(self):
+    if self.su_anki_kat == self.hedef_kat_id:
+      self.ses_cal("rota_takip")
+    elif veri.MERDIVEN in self.mekanlar:
+      self.ses_cal("kat_degistir")
+    else:
+      self.ses_cal("merdiven_bulunamadi")
 
   def ilerle(self):
-    """EVET / KAT DEĞİŞTİRDİM / ALT KATA İNDİM düğmesi."""
     if self.acil_durum_aktif:
+      hedef = veri.acil_cikis_hedefi(
+          self.su_anki_kat, self.mekanlar, self.baslangic_verisi["konum"]
+      )
+      if hedef is None:
+        return False
       yeni = veri.alt_kat(self.su_anki_kat)
       if yeni is None:
-        self.acil_durum_aktif = False
-        self.hedef_kat_id = None
-        self.hedef_mekan_adi = None
+        self._durum_temizle(self.su_anki_kat)
+        self._paneli_tazele()
         self.ses_cal("acil_ulasildi")
-        self._sifirla()
-        return
-      self.ses_cal("acil_merdiven")
-      self.haritaya_gec(yeni, merdivenden=True)
-      Clock.schedule_once(lambda *_: self.ses_cal("acil_alt_kat"), 0.6)
-      return
+        return True
+      if self.haritaya_gec(yeni, merdivenden=True):
+        if yeni == 1:
+          self.ses_cal("acil_alt_kat")
+        else:
+          self.ses_cal("acil_merdiven")
+        return True
+      return False
 
-    if self.hedef_kat_id is not None and self.su_anki_kat != self.hedef_kat_id:
+    if self.asama not in (2, 3) or self.hedef_kat_id is None:
+      return False
+    if self.su_anki_kat != self.hedef_kat_id:
       yeni = veri.sonraki_kat(self.su_anki_kat, self.hedef_kat_id)
-      if yeni is None:
-        return
-      self.asama = 3
-      self.haritaya_gec(yeni, merdivenden=True)
-      return
+      if yeni is None or veri.MERDIVEN not in self.mekanlar:
+        return False
+      onceki_asama = self.asama
+      self.asama = 2 if yeni == self.hedef_kat_id else 3
+      if not self.haritaya_gec(yeni, merdivenden=True):
+        self.asama = onceki_asama
+        return False
+      self._rota_sesi()
+      return True
 
-    self._sifirla()
-
-  def _sifirla(self):
-    self.asama = 0
-    self.baslangic_verisi = None
-    self.baslangic_belirlendi = False
-    self.hedef_kat_id = None
-    self.hedef_mekan_adi = None
-    self.acil_durum_aktif = False
+    # Kullanıcı ulaştığını onayladı: yeni başlangıç son onaylanan oda.
+    self.baslangic_adi = self.hedef_mekan_adi
+    self.baslangic_verisi = self.mekanlar[self.baslangic_adi]
+    self.baslangic_belirlendi = True
+    self.hedef_mekan_adi = self.hedef_kat_id = None
     self.secili_hedef_kat = self.su_anki_kat
+    self.asama = 1
     self._paneli_tazele()
-    self.ses_cal("neredesiniz")
+    self.ses_cal("hedefe_ulasildi")
+    return True
 
   def _paneli_tazele(self):
-    ekran = self.sm.get_screen("harita")
-    ekran.harita.yukle(self.su_anki_kat, self.yazi_boyutu)
-    ekran.arayuzu_kur()
+    self.sm.get_screen("harita").guncelle()
 
   def acil_durum(self):
     if not self.baslangic_verisi:
       self.uyari("Uyarı", "Lütfen önce nerede olduğunuzu seçin!")
       return
     self.acil_durum_aktif = True
-    self.hedef_kat_id = None
-    self.hedef_mekan_adi = None
+    self.hedef_kat_id = self.hedef_mekan_adi = None
     self.asama = 0
-    self.ses_cal("acil_durum")
     self._paneli_tazele()
+    hedef = veri.acil_cikis_hedefi(
+        self.su_anki_kat, self.mekanlar, self.baslangic_verisi["konum"]
+    )
+    if hedef is None:
+      self.ses_cal("cikis_yok" if self.su_anki_kat in (1, veri.EK_BINA)
+                  else "merdiven_bulunamadi")
+    else:
+      self.ses_cal("acil_durum" if self.su_anki_kat in (1, veri.EK_BINA)
+                  else "acil_merdiven")
 
   def ulasamama_penceresi(self):
     icerik = BoxLayout(orientation="vertical", padding=dp(10), spacing=dp(8))
@@ -747,12 +813,13 @@ class NavigasyonApp(App):
         text="Yazılar çok küçük (Büyüt)", size_hint=(1, 0.5),
         on_release=lambda *_: self._yazilari_buyut(),
     ))
-    Popup(title="Geri Bildirim", content=icerik,
-          size_hint=(0.8, 0.4)).open()
+    self._popup_goster(Popup(title="Geri Bildirim", content=icerik, size_hint=(0.8, 0.4)))
 
   def _yazilari_buyut(self):
     self.yazi_boyutu = min(self.yazi_boyutu + 4, veri.YAZI_BOYUTU_MAKS)
     self._paneli_tazele()
+    if self._popup is not None:
+      self._popup.dismiss()
 
 
 def _hex_to_rgba(deger):

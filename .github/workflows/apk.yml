@@ -10,7 +10,7 @@ name: APK derle
 
 on:
   push:
-    branches: [main]
+    branches: [main, v1.1-test]
   workflow_dispatch:
 
 env:
@@ -27,6 +27,9 @@ jobs:
     steps:
       - name: Kodu al
         uses: actions/checkout@v4
+
+      - name: Navigasyon regresyon testleri
+        run: python3 -m unittest discover -s tests -v
 
       - name: Java 8 kur (buildozer'ın sdkmanager'ı için)
         run: |

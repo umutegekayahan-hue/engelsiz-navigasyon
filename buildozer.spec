@@ -6,9 +6,10 @@ package.name = engelsiznavigasyon
 package.domain = org.teknofest
 
 source.dir = .
-source.include_exts = py,png,jpg,jpeg,kv,atlas,mp3,json
+source.exclude_dirs = tests
+source.include_exts = py,png,jpg,jpeg,kv,atlas,mp3,json,xml
 
-version = 1.0
+version = 1.1
 
 # Gereksinimler: Kivy + resim + Android köprüsü
 requirements = python3,kivy,pillow,pyjnius,android
@@ -18,6 +19,7 @@ fullscreen = 0
 
 # Kamera izni (QR okuma için). QR kullanılmasa da zarar vermez.
 android.permissions = CAMERA
+android.extra_manifest_xml = tts_manifest.xml
 
 # Google Play hedef API seviyesi (yeni uygulamalar için güncel gereklilik)
 android.api = 36
