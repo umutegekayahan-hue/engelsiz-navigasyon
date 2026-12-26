@@ -134,8 +134,8 @@ def ses_yolu(ses_id):
   """Projeyle gelen mp3'ün tam yolunu döndürür (yoksa adı döner)."""
   # Kaynak dosyalar repo kökünde; eski masaüstü sürümünde sesler/ içinde.
   ad = f"{ses_id}.mp3"
-  yol = dosya_ara(ad, "sesler")
-  return yol if os.path.isfile(yol) else dosya_ara(ad)
+  yol = dosya_ara(ad)
+  return yol if os.path.isfile(yol) else dosya_ara(ad, "sesler")
 
 
 # ---------------------------------------------------------------------------
